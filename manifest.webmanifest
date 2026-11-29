@@ -1,0 +1,19 @@
+{
+  "name": "Studio System",
+  "short_name": "Studio System",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#121317",
+  "theme_color": "#e0565b",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ],
+  "shortcuts": [
+    { "name": "حجز جديد", "url": "./index.html#new-booking" },
+    { "name": "تسجيل دفعة", "url": "./index.html#new-payment" }
+  ]
+}
