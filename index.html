@@ -1229,33 +1229,45 @@ VIEWS.settings=()=>{const st=S.settings;
   </div>
   <div style="margin-top:18px">${notifyCard()}</div>`};
 /* ============ Phone notifications (ntfy / WhatsApp) — sent by the computer task ============ */
-const NDEF={on:false,channel:'ntfy',topic:'',phone:'',apikey:'',before:60,morning:'09:00',morningOn:true,beforeOn:true,doneOn:true};
-const nset=()=>({...NDEF,...(S.settings.notify||{})});
-let notifyStatus=null,nsAt=0;
-function setNotify(k,v){const n=nset();n[k]=v;if(n.channel==='ntfy'&&!n.topic)n.topic='studio-'+Math.random().toString(36).slice(2,8)+Math.random().toString(36).slice(2,8);S.settings.notify=n;save();if(['on','channel'].includes(k))render()}
-function notifyCard(){const n=nset(),wa=n.channel==='whatsapp';
-  if(n.on&&n.channel==='ntfy'&&!n.topic)setTimeout(()=>setNotify('channel','ntfy'));
-  if(rootDir&&Date.now()-nsAt>60e3){nsAt=Date.now();const before=JSON.stringify(notifyStatus);loadNotifyStatus().then(()=>{if(view==='settings'&&JSON.stringify(notifyStatus)!==before&&!document.activeElement?.matches('input,select,textarea'))render()})}
-  const last=notifyStatus?.lastRun?new Date(notifyStatus.lastRun):null,alive=last&&Date.now()-last<20*60e3;
+/* Phone notifications come from the Studio System app itself (Web Push).
+   The server (Supabase function "notify", every 5 minutes) sends them — works with the computer off. */
+const NDEF={on:false,channel:'push',before:60,morning:'09:00',morningOn:true,beforeOn:true,doneOn:true};
+const nset=()=>({...NDEF,...(S.settings.notify||{}),channel:'push'});
+let notifyStatus=null,nsAt=0,pushDevices=null,pushHere=null;
+function setNotify(k,v){const n=nset();n[k]=v;S.settings.notify=n;save();if(k==='on')render()}
+const isIOS=()=>/iPhone|iPad|iPod/.test(navigator.userAgent);
+const isStandalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+async function pushState(){try{if(!CLOUD||!session)return;const{count}=await sb.from('push_subs').select('endpoint',{count:'exact',head:true});pushDevices=count||0;
+  if('serviceWorker' in navigator&&'PushManager' in window){const reg=await navigator.serviceWorker.getRegistration();const s=reg&&await reg.pushManager.getSubscription();pushHere=!!s}else pushHere=false}catch(e){}}
+function notifyCard(){const n=nset();
+  if(Date.now()-nsAt>60e3){nsAt=Date.now();const b=JSON.stringify([pushDevices,pushHere]);pushState().then(()=>{if(view==='settings'&&JSON.stringify([pushDevices,pushHere])!==b&&!document.activeElement?.matches('input,select,textarea'))render()})}
   const ck=(k,l)=>`<label class="ck"><input type="checkbox" ${n[k]?'checked':''} onchange="setNotify('${k}',this.checked)"> ${l}</label>`;
+  const canHere=location.protocol.startsWith('http')&&'serviceWorker' in navigator;
+  const how=!CLOUD?'<span class="red">التنبيهات بتشتغل لما السيستم يكون عالإنترنت</span>'
+    :!canHere?`<span class="muted">هاد الجهاز هو الكمبيوتر. افتح <b>Studio System</b> عالتلفون (من الأيقونة)، روح عالإعدادات، واكبس هناك <b>"شغّل الإشعارات على هالتلفون"</b>.</span>`
+    :isIOS()&&!isStandalone()?`<span class="red">عالآيفون: لازم تفتح السيستم من <b>الأيقونة اللي عالشاشة الرئيسية</b> (مش من سفاري). إذا لسا ما حطيتها: اكبس مشاركة ⬆ ← إضافة إلى الشاشة الرئيسية، وافتحه منها.</span>`
+    :pushHere?`<span class="green">✓ هالتلفون بيستقبل إشعارات</span>`:`<button type="button" class="btn primary" onclick="enablePush()">${ic('bell',16)}شغّل الإشعارات على هالتلفون</button>`;
   return CARD('bell','تنبيهات على التلفون',`<div class="form">
-    <label class="ck" style="font-size:15px;grid-column:1/-1"><input type="checkbox" ${n.on?'checked':''} onchange="setNotify('on',this.checked)"> <b>شغّل التنبيهات على التلفون</b></label>
-    ${n.on?`<label><span>كيف توصلني</span><select onchange="setNotify('channel',this.value)"><option value="ntfy" ${!wa?'selected':''}>إشعار عالتلفون (تطبيق ntfy — مجاني)</option><option value="whatsapp" ${wa?'selected':''}>واتساب (CallMeBot)</option></select></label>
-    ${wa?`<div class="muted" style="font-size:13px;line-height:1.9;grid-column:1/-1">1. احفظ رقم CallMeBot بجهات الاتصال (الرقم بتلاقيه على <a href="https://www.callmebot.com/blog/free-api-whatsapp-messages/" target="_blank">صفحتهم</a>)<br>2. ابعتله على واتساب: <code dir="ltr">I allow callmebot to send me messages</code><br>3. بيرجعلك <b>APIKEY</b> — حطه هون تحت مع رقمك<br><span class="red">ملاحظة: حالياً الخدمة مليانة ومش عم تقبل أرقام جديدة — جرّب بعد كم يوم، ولهلأ استعمل ntfy</span></div>
-      <label><span>رقم الواتساب تبعك (مع 972+)</span><input dir="ltr" placeholder="+9725..." value="${esc(n.phone)}" onchange="setNotify('phone',this.value.replace(/\\s/g,''))"></label>
-      <label><span>APIKEY</span><input dir="ltr" value="${esc(n.apikey)}" onchange="setNotify('apikey',this.value.trim())"></label>`
-    :`<div class="muted" style="font-size:13px;line-height:1.9;grid-column:1/-1">1. نزّل تطبيق <b>ntfy</b> على التلفون (App Store أو Google Play)<br>2. افتحه واضغط <b>+</b> واكتب اسم القناة هاد بالزبط:<br><code dir="ltr" style="font-size:15px;user-select:all;color:var(--text)">${esc(n.topic)}</code> <button type="button" class="btn sm ghost" onclick="navigator.clipboard.writeText('${esc(n.topic)}');toast('انسخ')">انسخ</button><br>3. اضغط <b>جرّب</b> تحت — لازم يوصلك إشعار<br><span style="font-size:12px">اسم القناة سري — لا تعطيه لحدا.</span></div>`}
+    <label class="ck" style="font-size:15px;grid-column:1/-1"><input type="checkbox" ${n.on?'checked':''} onchange="setNotify('on',this.checked)"> <b>شغّل التنبيهات</b></label>
+    ${n.on?`<div style="grid-column:1/-1;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13.5px">${how}</div>
     <label><span>نبّهني قبل الجلسة بـ</span><select onchange="setNotify('before',+this.value)">${[15,30,60,90,120,180].map(m=>`<option value="${m}" ${n.before==m?'selected':''}>${{15:'ربع ساعة',30:'نص ساعة',60:'ساعة',90:'ساعة ونص',120:'ساعتين',180:'3 ساعات'}[m]}</option>`).join('')}</select></label>
     <label><span>ملخص الصبح الساعة</span><input type="time" value="${n.morning}" onchange="setNotify('morning',this.value)"></label>
-    <div style="display:flex;flex-direction:column;gap:6px;grid-column:1/-1">${ck('morningOn','ملخص كل صبح: جلسات اليوم + مين عليه مصاري')}${ck('beforeOn','تنبيه قبل كل جلسة')}${ck('doneOn','تذكير إذا جلسة خلصت وما علّمتها "تمّ"')}</div>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;grid-column:1/-1"><button type="button" class="btn primary" onclick="testNotify()">${ic('bell',16)}جرّب</button>
-      <span style="font-size:13px">${!rootDir?'<span class="red">لازم المجلد يكون مربوط — التنبيهات بتنبعت من الكمبيوتر حسب الملف اللي بالمجلد</span>':alive?`<span class="green">✓ الكمبيوتر شغّال وبيفحص كل 5 دقايق (آخر فحص ${last.toLocaleTimeString('ar',{timeStyle:'short'})})</span>`:last?`<span class="red">آخر فحص من الكمبيوتر كان ${last.toLocaleString('ar',{dateStyle:'short',timeStyle:'short'})}</span>`:'<span class="muted">لسا الكمبيوتر ما فحص — بيبلّش خلال 5 دقايق</span>'}</span></div>`:'<p class="muted" style="margin:0;grid-column:1/-1">بيوصلك إشعار قبل كل جلسة، ملخص كل صبح، وتذكير إذا نسيت تعلّم جلسة إنها خلصت — حتى لو البرنامج مسكّر (بس الكمبيوتر شغّال).</p>'}
+    <div style="display:flex;flex-direction:column;gap:6px;grid-column:1/-1">${ck('morningOn','ملخص كل صبح: جلسات اليوم + مين عليه مصاري')}${ck('beforeOn','تنبيه قبل كل جلسة')}${ck('doneOn','بعد ما تخلص الجلسة: شو السعر النهائي؟')}</div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;grid-column:1/-1">${CLOUD?`<button type="button" class="btn" onclick="testNotify()">${ic('bell',16)}ابعت إشعار تجربة</button>`:''}
+      <span class="muted" style="font-size:13px">${pushDevices==null?'':pushDevices?`مربوط ${pushDevices===1?'جهاز واحد':pushDevices+' أجهزة'} · بتوصل حتى لو الكمبيوتر مطفي`:'لسا ولا تلفون مربوط'}</span></div>`
+    :'<p class="muted" style="margin:0;grid-column:1/-1">بيوصلك إشعار من Studio System نفسه قبل كل جلسة، ملخص كل صبح، وسؤال عن السعر النهائي بعد كل جلسة — حتى والكمبيوتر مطفي. بدون ما تنزّل أي إشي.</p>'}
   </div>`,'','',false)}
-async function sendNotify(msg){const n=nset();
-  if(n.channel==='whatsapp'){if(!n.phone||!n.apikey)throw new Error('حط الرقم والـ APIKEY');
-    await fetch(`https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(n.phone)}&text=${encodeURIComponent(msg)}&apikey=${encodeURIComponent(n.apikey)}`,{mode:'no-cors'});return}
-  if(!n.topic)throw new Error('ما في قناة');const r=await fetch('https://ntfy.sh/'+n.topic,{method:'POST',body:msg,headers:{Title:'Studio System'}});if(!r.ok)throw new Error('HTTP '+r.status)}
-async function testNotify(){try{await sendNotify('✅ التنبيهات شغّالة! هيك رح توصلك تنبيهات الجلسات من '+(S.settings.studioName||'Studio System'));toast(nset().channel==='whatsapp'?'انبعت — شوف الواتساب':'انبعت — شوف التلفون')}catch(e){toast('ما زبط: '+e.message)}}
+function b64u(s){const p='='.repeat((4-s.length%4)%4);const r=atob((s+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from([...r].map(c=>c.charCodeAt(0)))}
+async function enablePush(){try{
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){toast(isIOS()?'افتح السيستم من الأيقونة اللي عالشاشة الرئيسية':'هالمتصفح ما بيدعم إشعارات');return}
+  const perm=await Notification.requestPermission();if(perm!=='granted'){toast('لازم تكبس "اسمح" عالإشعارات');return}
+  const reg=await navigator.serviceWorker.ready;
+  const{data,error}=await sb.functions.invoke('notify',{body:{pub:true}});if(error||!data?.publicKey)throw new Error('ما قدرت أوصل للسيرفر');
+  let sub=await reg.pushManager.getSubscription();if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(data.publicKey)});
+  const{error:e2}=await sb.from('push_subs').upsert({endpoint:sub.endpoint,sub:sub.toJSON(),device:navigator.userAgent.slice(0,160)});if(e2)throw e2;
+  if(!nset().on)setNotify('on',true);pushHere=true;nsAt=0;await testNotify();render()}catch(e){console.error(e);toast('ما زبط: '+(e.message||e))}}
+async function testNotify(){try{const{data,error}=await sb.functions.invoke('notify',{body:{test:true}});if(error)throw error;
+  toast(data?.devices?`انبعت إشعار تجربة لـ ${data.devices===1?'جهاز واحد':data.devices+' أجهزة'} — شوف التلفون`:'لسا ولا تلفون مربوط — افتح السيستم عالتلفون واكبس "شغّل الإشعارات"')}catch(e){toast('ما زبط: '+(e.message||e))}}
 function notifyFeed(){const t=today(),from=addDays(t,-2),to=addDays(t,30);const bal=S.clients.map(c=>clientBalance(c.id)).filter(x=>x>0);
   return{v:1,generatedAt:Date.now(),studio:S.settings.studioName,notify:nset(),debtTotal:Math.round(sum(bal,x=>x)),debtCount:bal.length,pending:S.bookings.filter(b=>b.status==='pending').length,
     sessions:S.bookings.filter(b=>b.date>=from&&b.date<=to&&isLive(b)&&b.status!=='pending').map(b=>{const s=payInfo('booking',b.id);return{confirm:needsConfirm(b),est:bookingEst(b),id:b.id,date:b.date,start:b.start||'',end:b.end||'',type:(TYPES[b.type]||TYPES.other)[0],client:cname(b.clientId),status:b.status,rem:Math.round(s?s.rem:0),owes:Math.round(Math.max(0,clientBalance(b.clientId)))}})}}
