@@ -643,8 +643,8 @@ async function startCloud(){
   if(!S.clients.length&&local.clients.length&&confirm(`في ${local.clients.length} عملاء محفوظين على هالجهاز. بدك أرفعهم للنظام؟`)){
     for(const t of TABLES)S[t]=local[t]||[];S.settings={...S.settings,...local.settings};save()}
   else if(!snap.settings||snap.settings==='{}')queueCloud();
-  listenRealtime();render();
-  try{if(Notification.permission==='default')Notification.requestPermission()}catch(e){}
+  listenRealtime();render();syncPush();
+  try{if(Notification.permission==='default'&&!location.protocol.startsWith('http'))Notification.requestPermission()}catch(e){}
 }
 
 /* ============ Folder on disk ============ */
@@ -1238,7 +1238,16 @@ function setNotify(k,v){const n=nset();n[k]=v;S.settings.notify=n;save();if(k===
 const isIOS=()=>/iPhone|iPad|iPod/.test(navigator.userAgent);
 const isStandalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 async function pushState(){try{if(!CLOUD||!session)return;const{count}=await sb.from('push_subs').select('endpoint',{count:'exact',head:true});pushDevices=count||0;
-  if('serviceWorker' in navigator&&'PushManager' in window){const reg=await navigator.serviceWorker.getRegistration();const s=reg&&await reg.pushManager.getSubscription();pushHere=!!s}else pushHere=false}catch(e){}}
+  if('serviceWorker' in navigator&&'PushManager' in window){const reg=await navigator.serviceWorker.getRegistration();const s=reg&&await reg.pushManager.getSubscription();
+    if(!s)pushHere=false;else{const{count:c2}=await sb.from('push_subs').select('endpoint',{count:'exact',head:true}).eq('endpoint',s.endpoint);pushHere=!!c2}}else pushHere=false}catch(e){}}
+/* (re)connect this phone; also fixes an old subscription made with a different server key */
+async function subscribePush(){const reg=await navigator.serviceWorker.ready;
+  const{data,error}=await sb.functions.invoke('notify',{body:{pub:true}});if(error||!data?.publicKey)throw new Error('ما قدرت أوصل للسيرفر');
+  const key=b64u(data.publicKey);let sub=await reg.pushManager.getSubscription();
+  if(sub){const old=sub.options?.applicationServerKey?new Uint8Array(sub.options.applicationServerKey):null;if(!old||old.length!==key.length||old.some((x,i)=>x!==key[i])){await sub.unsubscribe();sub=null}}
+  if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+  const{error:e2}=await sb.from('push_subs').upsert({endpoint:sub.endpoint,sub:sub.toJSON(),device:navigator.userAgent.slice(0,160)});if(e2)throw e2;pushHere=true}
+async function syncPush(){try{if(CLOUD&&session&&nset().on&&location.protocol.startsWith('http')&&'serviceWorker' in navigator&&'PushManager' in window&&Notification.permission==='granted'){await subscribePush();pushDevices=null;nsAt=0}}catch(e){console.warn('push sync',e)}}
 function notifyCard(){const n=nset();
   if(Date.now()-nsAt>60e3){nsAt=Date.now();const b=JSON.stringify([pushDevices,pushHere]);pushState().then(()=>{if(view==='settings'&&JSON.stringify([pushDevices,pushHere])!==b&&!document.activeElement?.matches('input,select,textarea'))render()})}
   const ck=(k,l)=>`<label class="ck"><input type="checkbox" ${n[k]?'checked':''} onchange="setNotify('${k}',this.checked)"> ${l}</label>`;
@@ -1261,11 +1270,8 @@ function b64u(s){const p='='.repeat((4-s.length%4)%4);const r=atob((s+p).replace
 async function enablePush(){try{
   if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){toast(isIOS()?'افتح السيستم من الأيقونة اللي عالشاشة الرئيسية':'هالمتصفح ما بيدعم إشعارات');return}
   const perm=await Notification.requestPermission();if(perm!=='granted'){toast('لازم تكبس "اسمح" عالإشعارات');return}
-  const reg=await navigator.serviceWorker.ready;
-  const{data,error}=await sb.functions.invoke('notify',{body:{pub:true}});if(error||!data?.publicKey)throw new Error('ما قدرت أوصل للسيرفر');
-  let sub=await reg.pushManager.getSubscription();if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(data.publicKey)});
-  const{error:e2}=await sb.from('push_subs').upsert({endpoint:sub.endpoint,sub:sub.toJSON(),device:navigator.userAgent.slice(0,160)});if(e2)throw e2;
-  if(!nset().on)setNotify('on',true);pushHere=true;nsAt=0;await testNotify();render()}catch(e){console.error(e);toast('ما زبط: '+(e.message||e))}}
+  await subscribePush();
+  if(!nset().on)setNotify('on',true);nsAt=0;await testNotify();render()}catch(e){console.error(e);toast('ما زبط: '+(e.message||e))}}
 async function testNotify(){try{const{data,error}=await sb.functions.invoke('notify',{body:{test:true}});if(error)throw error;
   toast(data?.devices?`انبعت إشعار تجربة لـ ${data.devices===1?'جهاز واحد':data.devices+' أجهزة'} — شوف التلفون`:'لسا ولا تلفون مربوط — افتح السيستم عالتلفون واكبس "شغّل الإشعارات"')}catch(e){toast('ما زبط: '+(e.message||e))}}
 function notifyFeed(){const t=today(),from=addDays(t,-2),to=addDays(t,30);const bal=S.clients.map(c=>clientBalance(c.id)).filter(x=>x>0);
