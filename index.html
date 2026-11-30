@@ -472,7 +472,7 @@ function avatar(name,lg){const n=String(name||'?').trim();const parts=n.split(/\
   return `<span class="av ${lg?'lg':''}" style="background:${AVC[h%AVC.length]}">${esc(ini)}</span>`}
 const emptyState=(icn,txt,btn='')=>`<div class="empty">${ic(icn)}<div>${txt}</div>${btn}</div>`;
 
-const TYPES={recording:['تسجيل','#e5484d'],mixing:['ميكس','#2563eb'],mastering:['ماستر','#7c3aed'],rehearsal:['بروفة','#db2777'],podcast:['بودكاست','#d97706'],production:['إنتاج/توزيع','#0891b2'],other:['غير ذلك','#6b7280']};
+const TYPES={recording:['تسجيل','#e5484d'],mixing:['ميكس','#2563eb'],mastering:['ماستر','#7c3aed'],rehearsal:['بروفة','#db2777'],show:['عرض','#be123c'],reels:['ريلز','#16a34a'],podcast:['بودكاست','#d97706'],production:['إنتاج/توزيع','#0891b2'],other:['غير ذلك','#6b7280']};
 const BSTAT={scheduled:'محجوز',pending:'طلب أونلاين',done:'تمّ',cancelled:'ملغي',noshow:'ما إجا',rejected:'مرفوض'};
 const BSTATC={scheduled:'info',pending:'warn',done:'ok',cancelled:'',noshow:'bad',rejected:'bad'};
 const PSTAT={new:'جديد',progress:'قيد العمل',review:'بانتظار ملاحظات',done:'تم التسليم'};
@@ -536,13 +536,15 @@ function itemPaid(type,id){const d=directPaid(type,id);const it=(type==='project
    - Every other session: only after it's done AND the final price was confirmed (the booking price is just an estimate).
    priceOk===false means "done, waiting for price confirmation". Old done sessions (no flag) count as confirmed. */
 const fromProject=b=>!(+b.price>0)&&b.projectId&&S.projects.some(p=>p.id===b.projectId&&+p.price>0);
-const isCharged=b=>!['cancelled','pending','rejected','noshow'].includes(b.status)&&(b.type==='rehearsal'||(b.status==='done'&&b.priceOk!==false));
-const needsConfirm=b=>b.status==='done'&&b.type!=='rehearsal'&&b.priceOk===false&&!fromProject(b);
+/* rehearsals and shows: price agreed up front, owed from the moment they're booked */
+const UPFRONT=t=>t==='rehearsal'||t==='show';
+const isCharged=b=>!['cancelled','pending','rejected','noshow'].includes(b.status)&&(UPFRONT(b.type)||(b.status==='done'&&b.priceOk!==false));
+const needsConfirm=b=>b.status==='done'&&!UPFRONT(b.type)&&b.priceOk===false&&!fromProject(b);
 const bookingEst=b=>['cancelled','rejected','noshow'].includes(b.status)?0:(+b.price||0);
 const bookingPrice=b=>isCharged(b)?(+b.price||0):0;
 const sessionOver=b=>{const t=today();return b.date<t||(b.date===t&&(b.end||'23:59')<=new Date().toTimeString().slice(0,5))};
 /* sessions that finished and still wait for "what was the final price?" */
-const toConfirm=()=>S.bookings.filter(b=>b.type!=='rehearsal'&&!fromProject(b)&&(needsConfirm(b)||(b.status==='scheduled'&&sessionOver(b)))).sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start));
+const toConfirm=()=>S.bookings.filter(b=>!UPFRONT(b.type)&&!fromProject(b)&&(needsConfirm(b)||(b.status==='scheduled'&&sessionOver(b)))).sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start));
 function confirmPrice(id){const b=S.bookings.find(x=>x.id===id);if(!b)return;const paid0=itemPaid('booking',id);
   openForm({title:`خلصت جلسة ${esc(cname(b.clientId))} — شو السعر النهائي؟`,values:{price:b.price||'',pay:'',amount:'',method:'cash'},fields:[
     {k:'price',label:'السعر النهائي اللي اتفقتوا عليه (₪)',type:'number',req:true,full:true,hint:`${TYPES[b.type]?.[0]||''} · ${dayName(b.date)} ${fd(b.date)} · ${esc(b.start||'')}${b.end?'–'+esc(b.end):''} — السعر اللي كان محطوط متوقع بس، غيّره إذا اتفقتوا على إشي ثاني${paid0?` · دافع لهلأ ${money(paid0)}`:''}`},
@@ -573,7 +575,7 @@ function estPill(s){return s.wait?`<button class="pill warn paybtn" title="ال�
   :`<span class="pill" title="سعر متوقع — ما بينحسب دين لحد ما تخلص الجلسة وتأكّد السعر">متوقع ${s.est?money(s.est):'—'}</span>`+(s.paid?` <span class="pill ok">عربون ${money(s.paid)}</span>`:'')}
 function payPillFor(type,id){const s=payInfo(type,id);if(!s)return '';if(s.est!=null)return estPill(s);return payPill(s.price,s.paid,s.cid,s.type+':'+s.id)+(s.via?` <span class="muted" style="font-size:11px">ضمن المشروع</span>`:'')}
 function markDone(id){const b=S.bookings.find(x=>x.id===id);if(!b)return;b.status='done';
-  if(b.type!=='rehearsal'&&!fromProject(b)){b.priceOk=false;save();render();confirmPrice(id);return}
+  if(!UPFRONT(b.type)&&!fromProject(b)){b.priceOk=false;save();render();confirmPrice(id);return}
   save();render();const s=payInfo('booking',id);toast(s&&s.price&&!s.done?`الجلسة خلصت ✓ — بس لسا عليه ${money(s.rem)}`:'الجلسة خلصت ✓')}
 /* old money the client still owes (not counting this booking itself) — shown next to every booking */
 function prevDebt(b){if(!b||!b.clientId)return 0;const s=isCharged(b)?payInfo('booking',b.id):null;return Math.max(0,Math.round(clientBalance(b.clientId)-(s&&!s.via?s.rem:0)))}
@@ -783,7 +785,7 @@ function bookingForm(id,date,clientId,startT){const b=id?S.bookings.find(x=>x.id
     {k:'clientId',label:'العميل',type:'select',options:clientOpts(undefined,'booking',b?.clientId||clientId)},{k:'newClient',label:'أو عميل جديد',ph:'اكتب اسم عميل جديد'},
     {k:'date',label:'التاريخ',type:'date',req:true},{k:'type',label:'نوع الجلسة',type:'select',options:opts(TYPES)},
     {k:'start',label:'من ساعة',type:'time'},{k:'end',label:'لساعة',type:'time'},
-    {k:'price',label:'السعر (₪)',type:'number',hint:'سعر متوقع — بعد ما تخلص الجلسة البرنامج بيسألك عن السعر النهائي، وبس بعدها بينحسب. البروفات بتنحسب من وقت الحجز. إذا الجلسة جزء من مشروع سعره كامل، حط 0'},{k:'status',label:'الحالة',type:'select',options:opts(BSTAT)},
+    {k:'price',label:'السعر (₪)',type:'number',hint:'سعر متوقع — بعد ما تخلص الجلسة البرنامج بيسألك عن السعر النهائي، وبس بعدها بينحسب. البروفات والعروض بتنحسب من وقت الحجز. إذا الجلسة جزء من مشروع سعره كامل، حط 0'},{k:'status',label:'الحالة',type:'select',options:opts(BSTAT)},
     {k:'projectId',label:'تابع لمشروع',type:'select',options:[['','— بدون —']]},
     {k:'payNow',label:'الدفع',type:'select',options:[['','لسا ما دفع'],...Object.entries(METHODS).map(([k,l])=>[k,'دفع — '+l])]},
     {k:'notes',label:'ملاحظات',type:'textarea',full:true}],
@@ -807,7 +809,7 @@ function bookingForm(id,date,clientId,startT){const b=id?S.bookings.find(x=>x.id
       if(proj&&+proj.price>0&&+v.price>0&&confirm(`هالجلسة تابعة لمشروع "${proj.title}" وسعره ${money(proj.price)}.\nإذا سعر الجلسة داخل بسعر المشروع، العميل رح ينحسب عليه مرتين.\n\nأخلي سعر الجلسة 0؟ (OK = آه، Cancel = لا، الجلسة إلها سعر لحالها)`))v.price='0';
       const method=v.payNow;delete v.payNow;
       const wasDone=b?.status==='done';let bk=b;if(b)Object.assign(b,v);else S.bookings.push(bk={id:uid(),...v});
-      if(v.status==='done'&&v.type!=='rehearsal'&&!fromProject(bk)&&(!wasDone||bk.priceOk===false)){bk.priceOk=false;setTimeout(()=>confirmPrice(bk.id),80)}
+      if(v.status==='done'&&!UPFRONT(v.type)&&!fromProject(bk)&&(!wasDone||bk.priceOk===false)){bk.priceOk=false;setTimeout(()=>confirmPrice(bk.id),80)}
       if(method){let type='booking',it=bk,due=(isCharged(bk)?bookingPrice(bk):bookingEst(bk))-itemPaid('booking',bk.id);
         if(!(+bk.price>0)&&proj){type='project';it=proj;due=(+proj.price||0)-itemPaid('project',proj.id)}
         if(due>0){S.payments.push({id:uid(),clientId:cid,date:today(),amount:due,method,itemType:type,itemId:it.id,notes:''});toast(`انسجلت دفعة ${money(due)} — ${METHODS[method]}`)}
@@ -1188,11 +1190,21 @@ function reminderItems(){const t=today(),tm=addDays(t,1),sent=new Map(S.reminder
     items.push({key,kind:'تذكير جلسة',tone:'info',c,title:`${when} ${b.start} — ${TYPES[b.type]?.[0]||''}`,sent:sent.get(key),
       msg:`مرحبا ${c.name} 👋 تذكير بجلستك بـ${st.studioName} ${when} (${dayName(b.date)} ${fd(b.date)}) الساعة ${b.start}.${st.address?'\n📍 '+st.address:''}\nمنستناك 🎙`})});
   const wk=weekStart(t),weekAgo=addDays(t,-7);
+  /* payment reminders are split by what the money is for — a song still in production gets NO reminder */
   S.clients.forEach(c=>{const bal=clientBalance(c.id);if(bal<=0)return;
     if(S.payments.some(p=>p.clientId===c.id&&p.date>weekAgo))return;
-    const key=`d:${c.id}:${wk}`;
-    items.push({key,kind:'تذكير دفع',tone:'bad',c,title:`ضايل ${money(bal)}`,sent:sent.get(key),
-      msg:`مرحبا ${c.name}، تذكير لطيف من ${st.studioName}: ضايل حساب ${money(bal)}. شكراً كتير 🙏`})});
+    const g={song:[],reels:[],live:[],sess:[]};let covered=0;
+    S.projects.filter(p=>p.clientId===c.id).forEach(p=>{const s=payInfo('project',p.id);if(!s||s.rem<=0)return;covered+=s.rem;
+      if(p.type==='reels')g.reels.push({t:p.title,r:s.rem});else if(p.status==='done')g.song.push({t:p.title,r:s.rem})});
+    S.bookings.filter(b=>b.clientId===c.id&&isCharged(b)).forEach(b=>{const s=payInfo('booking',b.id);if(!s||s.via||s.rem<=0)return;covered+=s.rem;
+      if(b.type==='reels')g.reels.push({t:fd(b.date),r:s.rem});else if(UPFRONT(b.type)){if(b.date<=t)g.live.push({t:`${TYPES[b.type][0]} ${fd(b.date)}`,r:s.rem})}else g.sess.push({t:fd(b.date),r:s.rem})});
+    const old=Math.round(bal-covered);if(old>0)g.sess.push({t:'حساب قديم',r:old});
+    const tot=a=>money(sum(a,x=>x.r));
+    const add=(cat,kind,arr,msg)=>{if(!arr.length)return;const key=`d:${c.id}:${cat}:${wk}`;items.push({key,kind,tone:'bad',c,title:`ضايل ${tot(arr)} — ${arr.map(x=>x.t).join('، ')}`,sent:sent.get(key),msg})};
+    add('song','تذكير دفع — أغنية',g.song,`مرحبا ${c.name} 🎶 ${g.song.length===1?`أغنية «${g.song[0].t}» صارت جاهزة`:`الأغاني (${g.song.map(x=>'«'+x.t+'»').join('، ')}) صارت جاهزة`}. ضايل عليها ${tot(g.song)}. شكراً إلك من ${st.studioName} 🙏`);
+    add('reels','تذكير دفع — ريلز',g.reels,`مرحبا ${c.name}، بخصوص الريلز من ${st.studioName}: ضايل ${tot(g.reels)}. شكراً كتير 🙏`);
+    add('live','تذكير دفع — بروفات/عرض',g.live,`مرحبا ${c.name}، بخصوص ${g.live.map(x=>x.t).join('، ')}: ضايل ${tot(g.live)}. شكراً إلك 🙏`);
+    add('sess','تذكير دفع — جلسات',g.sess,`مرحبا ${c.name}، تذكير لطيف من ${st.studioName}: ضايل حساب ${tot(g.sess)} على الجلسات. شكراً كتير 🙏`)});
   return items}
 VIEWS.reminders=()=>{remList=reminderItems();const open=remList.filter(x=>!x.sent),done=remList.filter(x=>x.sent);
   const row=(x,i)=>`<div class="req"><div class="grow"><div class="who">${avatar(x.c.name)}<div><div class="n">${esc(x.c.name)} <span class="pill ${x.tone}">${x.kind}</span></div><div class="sub">${esc(x.title)}</div></div></div><div class="msg">${esc(x.msg)}</div></div>

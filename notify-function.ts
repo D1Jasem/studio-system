@@ -14,7 +14,8 @@ const json = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 
 const TZ = "Asia/Jerusalem";
-const TYPES: Record<string, string> = { recording: "تسجيل", mixing: "ميكس", mastering: "ماستر", rehearsal: "بروفة", podcast: "بودكاست", production: "إنتاج/توزيع", other: "جلسة" };
+const TYPES: Record<string, string> = { recording: "تسجيل", mixing: "ميكس", mastering: "ماستر", rehearsal: "بروفة", show: "عرض", reels: "ريلز", podcast: "بودكاست", production: "إنتاج/توزيع", other: "جلسة" };
+const UPFRONT = (t: string) => t === "rehearsal" || t === "show"; // owed from booking
 const DAYS = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 const money = (n: number) => Math.round(n).toLocaleString("en-US") + " ₪";
 
@@ -81,8 +82,8 @@ Deno.serve(async (req) => {
     const cname = (id: string) => clients.find((c) => c.id === id)?.name || "عميل";
     const projPrice = (id: string) => +(projects.find((p) => p.id === id)?.price || 0);
     const fromProject = (b: any) => !(+b.price > 0) && b.projectId && projPrice(b.projectId) > 0;
-    const charged = (b: any) => !["cancelled", "pending", "rejected", "noshow"].includes(b.status) && (b.type === "rehearsal" || (b.status === "done" && b.priceOk !== false));
-    const needsConfirm = (b: any) => b.status === "done" && b.type !== "rehearsal" && b.priceOk === false && !fromProject(b);
+    const charged = (b: any) => !["cancelled", "pending", "rejected", "noshow"].includes(b.status) && (UPFRONT(b.type) || (b.status === "done" && b.priceOk !== false));
+    const needsConfirm = (b: any) => b.status === "done" && !UPFRONT(b.type) && b.priceOk === false && !fromProject(b);
     const balance = (cid: string) =>
       bookings.filter((b) => b.clientId === cid && charged(b)).reduce((s, b) => s + (+b.price || 0), 0) +
       projects.filter((p) => p.clientId === cid).reduce((s, p) => s + (+p.price || 0), 0) -
@@ -107,8 +108,8 @@ Deno.serve(async (req) => {
       if (N.doneOn && enM !== null) {
         const ago = nowM - enM;
         if (ago >= 30 && ago <= 720) {
-          const msg = b.type === "rehearsal"
-            ? [`✅ بروفة ${who} خلصت؟`, `${time} — علّمها «تمّ» بالبرنامج`]
+          const msg = UPFRONT(b.type)
+            ? [`✅ ${type} ${who} — تمّ؟`, `${time} — علّمها «تمّ» بالبرنامج`]
             : [`✅ خلصت جلسة ${who}`, `${time} — شو السعر النهائي اللي اتفقتوا عليه؟${+b.price > 0 ? ` (كان متوقع ${money(+b.price)})` : ""}\nأكّده بالبرنامج، وبعدها إذا ما دفع بينحسب عليه`];
           if (await once(`d|${b.id}|${b.date}`, msg[0], msg[1])) out.push("done " + b.id);
         }
