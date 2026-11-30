@@ -186,6 +186,7 @@ tr.inactive td{opacity:.65}tr.inactive .n{color:var(--bad)}
 .sg{display:inline-flex;background:var(--surface-3);border-radius:10px;padding:3px;gap:3px}.sg button{border:0;background:transparent;color:var(--text-2);font:inherit;font-size:13.5px;font-weight:600;padding:7px 14px;border-radius:8px;cursor:pointer;transition:.12s}.sg button:hover{color:var(--text)}.sg button.on.ok{background:var(--ok);color:#fff}.sg button.on.bad{background:var(--bad);color:#fff}.ptg-in{flex-direction:column;align-items:stretch!important;flex:1}.ptg-sum,.ptg-add{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.ptg-amt{width:110px!important;height:34px!important}.ptg-hist{display:flex;flex-direction:column;gap:4px;border-top:1px dashed var(--border);padding-top:8px}.ptg-hist>div{display:flex;align-items:center;gap:10px;font-size:13px}.sg button.on.warn{background:var(--warn);color:#fff}
 .ptg-m{width:auto!important;height:34px!important;padding:0 10px!important}
 .pd{display:inline-block;font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:5px;margin-top:3px}.pd.ok{background:var(--ok-soft);color:var(--ok)}.pd.bad{background:var(--bad-soft);color:var(--bad)}.pd.warn{background:var(--warn-soft);color:var(--warn)}
+.owe{display:inline-block;font-size:10.5px;font-weight:700;padding:0 5px;border-radius:5px;background:var(--bad);color:#fff;margin-inline-start:4px;white-space:nowrap}.owe-dot{font-size:10px;margin-inline-end:2px}
 .pdot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-inline-end:4px;vertical-align:middle}.pdot.ok{background:var(--ok)}.pdot.bad{background:var(--bad)}
 .paybtn{border:0;cursor:pointer;font-family:inherit}.paybtn b{font-weight:600;opacity:0;max-width:0;overflow:hidden;transition:.15s;white-space:nowrap}.paybtn:hover b,tr:hover .paybtn b{opacity:1;max-width:60px}
 .tag{display:inline-flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
@@ -574,6 +575,10 @@ function payPillFor(type,id){const s=payInfo(type,id);if(!s)return '';if(s.est!=
 function markDone(id){const b=S.bookings.find(x=>x.id===id);if(!b)return;b.status='done';
   if(b.type!=='rehearsal'&&!fromProject(b)){b.priceOk=false;save();render();confirmPrice(id);return}
   save();render();const s=payInfo('booking',id);toast(s&&s.price&&!s.done?`الجلسة خلصت ✓ — بس لسا عليه ${money(s.rem)}`:'الجلسة خلصت ✓')}
+/* old money the client still owes (not counting this booking itself) — shown next to every booking */
+function prevDebt(b){if(!b||!b.clientId)return 0;const s=isCharged(b)?payInfo('booking',b.id):null;return Math.max(0,Math.round(clientBalance(b.clientId)-(s&&!s.via?s.rem:0)))}
+function owesTag(b,mode){if(!b||['cancelled','rejected'].includes(b.status))return '';const v=prevDebt(b);if(!v)return '';const t=`عليه ${money(v)} من قبل`;
+  return mode==='dot'?`<span class="owe-dot" title="${t}">💰</span>`:mode==='chip'?`<span class="owe" title="${t}">💰 ${money(v)}</span>`:`<span class="pill bad" title="مصاري قديمة عليه">💰 ${t}</span>`}
 function payTag(b,small){if(!isLive(b)||b.status==='pending')return '';const s=payInfo('booking',b.id);if(!s||!s.price)return '';
   return small?`<i class="pdot ${s.done?'ok':'bad'}" title="${s.done?'مدفوع':'مش مدفوع'}"></i>`:`<span class="pd ${s.done?'ok':s.paid>0?'warn':'bad'}">${s.done?'₪ مدفوع ✓':s.paid>0?'₪ ضايل '+money(s.rem):'₪ مش مدفوع'}</span>`}
 function payPill(price,paid,cid,key){if(!price)return '<span class="pill">بدون سعر</span>';if(paid>=price)return '<span class="pill ok">مدفوع</span>';
@@ -783,7 +788,10 @@ function bookingForm(id,date,clientId,startT){const b=id?S.bookings.find(x=>x.id
     {k:'payNow',label:'الدفع',type:'select',options:[['','لسا ما دفع'],...Object.entries(METHODS).map(([k,l])=>[k,'دفع — '+l])]},
     {k:'notes',label:'ملاحظات',type:'textarea',full:true}],
     afterRender:()=>{const fillProj=()=>{const cid=$('#f_clientId').value;$('#f_projectId').innerHTML='<option value="">— بدون —</option>'+S.projects.filter(p=>p.clientId===cid).map(p=>`<option value="${p.id}" ${b?.projectId===p.id?'selected':''}>${esc(p.title)}</option>`).join('')};
-      fillProj();$('#f_clientId').onchange=fillProj;
+      const oweBox=()=>{const cid=$('#f_clientId').value,v=cid?Math.max(0,Math.round(clientBalance(cid)-(b&&b.clientId===cid&&isCharged(b)?(payInfo('booking',b.id)?.rem||0):0))):0;let el=$('#oweBox');
+        if(!v){el?.remove();return}if(!el){$('#f_clientId').closest('label').insertAdjacentHTML('beforebegin','<div id="oweBox" class="alert warn full" style="grid-column:1/-1;margin:0"></div>');el=$('#oweBox')}
+        el.innerHTML=`${ic('coins')}<div class="grow"><b>${esc(cname(cid))} عليه ${money(v)} من قبل</b> — ذكّره لما يجي</div>`};
+      fillProj();oweBox();$('#f_clientId').onchange=()=>{fillProj();oweBox()};
       $('#f_projectId').addEventListener('change',()=>{const pj=S.projects.find(x=>x.id===$('#f_projectId').value);if(pj&&+pj.price>0){$('#f_price').value='0';touched=true;toast(`السعر صار 0 — الجلسة داخلة بسعر المشروع (${money(pj.price)})`)}});
       if(b&&isLive(b)&&b.status!=='pending'){$('#f_payNow').closest('label').hidden=true;$('#f_notes').closest('label').insertAdjacentHTML('beforebegin',payRowHtml('booking',b.id))}
       if(0){const s=payInfo('booking',b.id),lab=$('#f_payNow').closest('label');
@@ -862,7 +870,7 @@ const VIEWS={};
 function bookingRow(b,showClient=true){const paid=itemPaid('booking',b.id);
   return `<tr class="click" onclick="bookingForm('${b.id}')"><td class="num"><div class="strong">${fd(b.date)}</div><div class="sub">${dayName(b.date)}</div></td><td class="num">${esc(b.start||'')}${b.end?' – '+esc(b.end):''}</td>
   ${showClient?`<td><div class="who">${avatar(cname(b.clientId))}<span class="n">${esc(cname(b.clientId))}</span></div></td>`:''}<td>${typeTag(b.type)}</td>
-  <td><span class="pill ${BSTATC[b.status]||''}">${BSTAT[b.status]}</span></td><td class="num">${isCharged(b)||!bookingEst(b)?money(bookingPrice(b)):`<span class="muted" title="سعر متوقع">~${money(bookingEst(b))}</span>`}</td><td>${isLive(b)&&b.status!=='pending'?payPillFor('booking',b.id):''}</td></tr>`}
+  <td><span class="pill ${BSTATC[b.status]||''}">${BSTAT[b.status]}</span></td><td class="num">${isCharged(b)||!bookingEst(b)?money(bookingPrice(b)):`<span class="muted" title="سعر متوقع">~${money(bookingEst(b))}</span>`}</td><td>${isLive(b)&&b.status!=='pending'?payPillFor('booking',b.id):''} ${owesTag(b,'chip')}</td></tr>`}
 const bookingHead=(c=true)=>`<tr><th>التاريخ</th><th>الوقت</th>${c?'<th>العميل</th>':''}<th>النوع</th><th>الحالة</th><th>السعر</th><th>الدفع</th></tr>`;
 const TONEC={ok:'var(--ok)',bad:'var(--bad)',info:'var(--info)',acc:'var(--accent)',warn:'var(--warn)'};
 let _gid=0;
@@ -912,7 +920,7 @@ VIEWS.dashboard=()=>{
   const tl=(list,withDate)=>list.length?`<div class="tl">${list.map(b=>{const cl=isClosed(b),c=cl?'var(--ok)':(TYPES[b.type]||TYPES.other)[1];return `<div class="tl-i${cl?' tl-done':''}" onclick="bookingForm('${b.id}')">
       <div class="tl-time"><b>${esc(b.start||'—')}</b><small>${withDate?`${dayName(b.date)}`:esc(b.end||'')}</small></div><span class="tl-bar" style="background:${c}"></span>
       <div class="tl-main"><div class="who">${avatar(cname(b.clientId))}<div><div class="n">${esc(cname(b.clientId))}</div><div class="sub">${TYPES[b.type]?.[0]||''} · ${hours(b).toFixed(1).replace('.0','')} ساعة${withDate?' · '+fd(b.date):''}</div></div></div></div>
-      <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">${cl?`<span class="pill ${BSTATC[b.status]||''}">✓ ${BSTAT[b.status]}</span>`:!(b.date<t||(b.date===t&&(b.start||'')<=new Date().toTimeString().slice(0,5)))?'':`<button class="pill ok paybtn" title="علّم الجلسة إنها خلصت" onclick="event.stopPropagation();markDone('${b.id}')">✓ خلصت</button>`}${payPillFor('booking',b.id)}</div></div>`}).join('')}</div>`:'';
+      <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">${cl?`<span class="pill ${BSTATC[b.status]||''}">✓ ${BSTAT[b.status]}</span>`:!(b.date<t||(b.date===t&&(b.start||'')<=new Date().toTimeString().slice(0,5)))?'':`<button class="pill ok paybtn" title="علّم الجلسة إنها خلصت" onclick="event.stopPropagation();markDone('${b.id}')">✓ خلصت</button>`}${payPillFor('booking',b.id)}${owesTag(b)}</div></div>`}).join('')}</div>`:'';
   const ms=monthsBack(6),inc=ms.map(incomeOf),exp=ms.map(expenseOf);
   const wkCounts=Array.from({length:6},(_,i)=>{const ws=addDays(weekStart(t),-7*(5-i));return S.bookings.filter(b=>b.date>=ws&&b.date<=addDays(ws,6)&&isLive(b)&&b.status!=='pending').length});
   const occ=occupancy(),occT=sum(occ,x=>x.open),occB=sum(occ,x=>x.booked);
@@ -971,7 +979,7 @@ function monthGrid(){const[y,m]=calMonth.split('-').map(Number);const first=new 
     if(i===35&&d.getMonth()!==m-1)break;
     const evs=S.bookings.filter(b=>b.date===s).sort((a,b)=>(a.start||'').localeCompare(b.start||''));
     cells+=`<div class="d ${d.getMonth()!==m-1?'out':''} ${s===t?'today':''}" onclick="bookingForm(null,'${s}')"><span class="n">${d.getDate()}</span>
-      ${evs.slice(0,4).map(b=>`<div class="ev ${!isLive(b)?'cx':''} ${b.status==='pending'?'pend':''}" style="${evStyle(b.type,b.status)}" onclick="event.stopPropagation();bookingForm('${b.id}')" title="${esc(cname(b.clientId))}">${payTag(b,1)}${esc(b.start||'')} ${esc(cname(b.clientId))}</div>`).join('')}${evs.length>4?`<small class="muted">+${evs.length-4}</small>`:''}</div>`}
+      ${evs.slice(0,4).map(b=>`<div class="ev ${!isLive(b)?'cx':''} ${b.status==='pending'?'pend':''}" style="${evStyle(b.type,b.status)}" onclick="event.stopPropagation();bookingForm('${b.id}')" title="${esc(cname(b.clientId))}${prevDebt(b)?' — عليه '+money(prevDebt(b))+' من قبل':''}">${payTag(b,1)}${owesTag(b,'dot')}${esc(b.start||'')} ${esc(cname(b.clientId))}</div>`).join('')}${evs.length>4?`<small class="muted">+${evs.length-4}</small>`:''}</div>`}
   return `<div class="cal">${DAYS.map(d=>`<div class="dh">${d}</div>`).join('')}${cells}</div>`}
 const PX=48;
 function weekGrid(){const days=[...Array(7)].map((_,i)=>addDays(calWeek,i)),t=today(),now=new Date();
@@ -979,7 +987,7 @@ function weekGrid(){const days=[...Array(7)].map((_,i)=>addDays(calWeek,i)),t=to
   const col=d=>{const evs=S.bookings.filter(b=>b.date===d&&b.start);
     return `<div class="wk-c ${d===t?'today':''}" style="height:${24*PX}px" onclick="weekClick(event,'${d}')">
       ${d===t?`<div class="nowline" style="top:${(now.getHours()*60+now.getMinutes())/60*PX}px"></div>`:''}
-      ${evs.map(b=>{const s=toMin(b.start),e=b.end?toMin(b.end):s+60,len=(e>s?e:1440)-s;return `<div class="wk-e ${!isLive(b)?'cx':''}" style="top:${s/60*PX}px;height:${Math.max(len/60*PX-2,22)}px;${evStyle(b.type,b.status)};${b.status==='pending'?'border-style:dashed;border-width:1px 1px 1px 3px;':''}${!isLive(b)?'opacity:.45;':''}" onclick="event.stopPropagation();bookingForm('${b.id}')"><b>${payTag(b,1)}${b.status==='done'?'✓ ':''}${esc(cname(b.clientId))}</b>${esc(b.start)}–${esc(b.end||'')} · ${TYPES[b.type]?.[0]||''}<div>${payTag(b)}</div></div>`}).join('')}</div>`};
+      ${evs.map(b=>{const s=toMin(b.start),e=b.end?toMin(b.end):s+60,len=(e>s?e:1440)-s;return `<div class="wk-e ${!isLive(b)?'cx':''}" style="top:${s/60*PX}px;height:${Math.max(len/60*PX-2,22)}px;${evStyle(b.type,b.status)};${b.status==='pending'?'border-style:dashed;border-width:1px 1px 1px 3px;':''}${!isLive(b)?'opacity:.45;':''}" onclick="event.stopPropagation();bookingForm('${b.id}')"><b>${payTag(b,1)}${b.status==='done'?'✓ ':''}${esc(cname(b.clientId))}</b>${owesTag(b,'chip')}${esc(b.start)}–${esc(b.end||'')} · ${TYPES[b.type]?.[0]||''}<div>${payTag(b)}</div></div>`}).join('')}</div>`};
   return `<div class="wk"><div class="wk-h"><div></div>${days.map(d=>`<div class="${d===t?'today':''}"><small>${dayName(d)}</small><b>${+d.slice(8)}</b></div>`).join('')}</div>
     <div class="wk-b"><div class="wk-t" style="height:${24*PX}px">${hrs}</div>${days.map(col).join('')}</div></div>`}
 function weekClick(e,d){const r=e.currentTarget.getBoundingClientRect();const m=Math.floor((e.clientY-r.top)/PX*2)*30;bookingForm(null,d,null,toT(Math.min(m,1380)))}
