@@ -86,7 +86,7 @@ Deno.serve(async (req) => {
     const needsConfirm = (b: any) => b.status === "done" && !UPFRONT(b.type) && b.priceOk === false && !fromProject(b);
     const balance = (cid: string) =>
       bookings.filter((b) => b.clientId === cid && charged(b)).reduce((s, b) => s + (+b.price || 0), 0) +
-      projects.filter((p) => p.clientId === cid).reduce((s, p) => s + (+p.price || 0), 0) -
+      projects.filter((p) => p.clientId === cid && p.status === "done").reduce((s, p) => s + (+p.price || 0), 0) -
       payments.filter((p) => p.clientId === cid).reduce((s, p) => s + (+p.amount || 0), 0);
 
     const t = now(), nowM = mins(t.date, t.hm), before = +N.before || 60;

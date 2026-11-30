@@ -501,13 +501,13 @@ const cname=id=>getClient(id)?.name||'—';
 const directPaid=(type,id)=>sum(S.payments.filter(p=>p.itemType===type&&p.itemId===id),p=>p.amount);
 // General payments ("on account") are spread over the client's unpaid items, oldest first
 function allocGeneral(cid){const m=new Map();let credit=sum(S.payments.filter(p=>p.clientId===cid&&!p.itemId),p=>p.amount);if(credit<=0)return m;
-  const items=[...S.projects.filter(p=>p.clientId===cid).map(p=>({k:'project:'+p.id,d:p.startDate||p.dueDate||'',due:(+p.price||0)-directPaid('project',p.id)})),
+  const items=[...S.projects.filter(p=>p.clientId===cid&&projDue(p)).map(p=>({k:'project:'+p.id,d:p.startDate||p.dueDate||'',due:(+p.price||0)-directPaid('project',p.id)})),
     ...S.bookings.filter(b=>b.clientId===cid&&isLive(b)&&b.status!=='pending').map(b=>({k:'booking:'+b.id,d:b.date||'',due:bookingPrice(b)-directPaid('booking',b.id)}))]
     .filter(x=>x.due>0).sort((a,b)=>a.d.localeCompare(b.d));
   for(const x of items){if(credit<=0)break;const a=Math.min(credit,x.due);m.set(x.k,a);credit-=a}return m}
 // Data checks: duplicate payments + sessions charged on top of a priced project
 /* how long a client has owed money: oldest item that is still not fully paid */
-function debtSince(cid){const ds=[...S.projects.filter(p=>p.clientId===cid&&(+p.price||0)>itemPaid('project',p.id)).map(p=>p.startDate||p.dueDate||''),...S.bookings.filter(b=>b.clientId===cid&&isLive(b)&&bookingPrice(b)>itemPaid('booking',b.id)).map(b=>b.date)].filter(d=>d&&d<=today()).sort();return ds[0]||''}
+function debtSince(cid){const ds=[...S.projects.filter(p=>p.clientId===cid&&projDue(p)&&(+p.price||0)>itemPaid('project',p.id)).map(p=>p.startDate||p.dueDate||''),...S.bookings.filter(b=>b.clientId===cid&&isLive(b)&&bookingPrice(b)>itemPaid('booking',b.id)).map(b=>b.date)].filter(d=>d&&d<=today()).sort();return ds[0]||''}
 function debtAge(cid){const d=debtSince(cid);if(!d)return '<span class="muted">قديم</span>';const n=Math.round((new Date(today())-new Date(d))/864e5);const t=n<1?'اليوم':n<31?n+' يوم':Math.round(n/30)+' شهر';return `<span class="pill ${n>60?'bad':n>30?'warn':''}">${t}</span>`}
 function dataIssues(){const out=[],ok=S.settings.okIssues||[];
   S.bookings.filter(b=>b.projectId&&isLive(b)&&+b.price>0).forEach(b=>{const pj=S.projects.find(p=>p.id===b.projectId);
@@ -546,12 +546,16 @@ const sessionOver=b=>{const t=today();return b.date<t||(b.date===t&&(b.end||'23:
 /* sessions that finished and still wait for "what was the final price?" */
 const toConfirm=()=>S.bookings.filter(b=>!UPFRONT(b.type)&&!fromProject(b)&&(needsConfirm(b)||(b.status==='scheduled'&&sessionOver(b)))).sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start));
 function confirmPrice(id){const b=S.bookings.find(x=>x.id===id);if(!b)return;const paid0=itemPaid('booking',id);
-  openForm({title:`خلصت جلسة ${esc(cname(b.clientId))} — شو السعر النهائي؟`,values:{price:b.price||'',pay:'',amount:'',method:'cash'},fields:[
-    {k:'price',label:'السعر النهائي اللي اتفقتوا عليه (₪)',type:'number',req:true,full:true,hint:`${TYPES[b.type]?.[0]||''} · ${dayName(b.date)} ${fd(b.date)} · ${esc(b.start||'')}${b.end?'–'+esc(b.end):''} — السعر اللي كان محطوط متوقع بس، غيّره إذا اتفقتوا على إشي ثاني${paid0?` · دافع لهلأ ${money(paid0)}`:''}`},
+  const songs=S.projects.filter(p=>p.clientId===b.clientId&&p.status!=='done'&&p.type!=='reels'||p.id===b.projectId&&p.clientId===b.clientId);
+  openForm({title:`خلصت جلسة ${esc(cname(b.clientId))} — شو السعر النهائي؟`,values:{price:b.price||'',pay:'',amount:'',method:'cash',part:b.projectId&&songs.some(p=>p.id===b.projectId)?b.projectId:''},fields:[
+    ...(songs.length?[{k:'part',label:'هالجلسة لمين؟',type:'select',full:true,options:[['','جلسة لحالها — إلها سعر'],...songs.map(p=>[p.id,`🎶 جزء من «${p.title}» — بتندفع مع الأغنية لما تخلص`])]}]:[]),
+    {k:'price',label:'السعر النهائي اللي اتفقتوا عليه (₪)',type:'number',full:true,hint:`${TYPES[b.type]?.[0]||''} · ${dayName(b.date)} ${fd(b.date)} · ${esc(b.start||'')}${b.end?'–'+esc(b.end):''} — السعر اللي كان محطوط متوقع بس، غيّره إذا اتفقتوا على إشي ثاني${paid0?` · دافع لهلأ ${money(paid0)}`:''}`},
     {k:'pay',label:'الدفع',type:'select',options:[['','لسا ما دفع — بينحسب عليه'],['all','دفع كلشي'],['part','دفع جزء']]},
     {k:'amount',label:'قديش دفع (₪)',type:'number'},{k:'method',label:'كيف دفع',type:'select',options:Object.entries(METHODS)}],
-    afterRender:()=>{const sync=()=>{const p=$('#f_pay').value;$('#f_amount').closest('label').hidden=p!=='part';$('#f_method').closest('label').hidden=!p};sync();$('#f_pay').onchange=sync;$('#f_price').select()},
-    onSave:v=>{const price=+v.price||0;if(price<0){toast('السعر لازم يكون 0 أو أكثر');return false}
+    afterRender:()=>{const sync=()=>{const song=$('#f_part')?.value;for(const k of ['price','pay'])$('#f_'+k).closest('label').hidden=!!song;const p=song?'':$('#f_pay').value;$('#f_amount').closest('label').hidden=p!=='part';$('#f_method').closest('label').hidden=!p};sync();$('#f_pay').onchange=sync;if($('#f_part'))$('#f_part').onchange=sync;$('#f_price').select()},
+    onSave:v=>{if(v.part){b.projectId=v.part;b.price=0;b.status='done';b.priceOk=true;const pj=S.projects.find(p=>p.id===v.part);setTimeout(()=>toast(`✓ تسكّرت — داخلة بسعر «${pj?.title||'الأغنية'}»`),60);return}
+      if(!(+v.price>0)&&!confirm('الجلسة بدون سعر (0 ₪)؟'))return false;
+      const price=+v.price||0;if(price<0){toast('السعر لازم يكون 0 أو أكثر');return false}
       if(v.pay==='part'&&!(+v.amount>0)){toast('اكتب قديش دفع');return false}
       b.price=price;b.status='done';b.priceOk=true;
       const amt=v.pay==='all'?price-itemPaid('booking',id):v.pay==='part'?+v.amount:0;
@@ -561,17 +565,22 @@ function confirmHtml(){const l=toConfirm();if(!l.length)return '';
   return `<div class="alert warn">${ic('coins')}<div class="grow"><b>${l.length===1?'جلسة خلصت وبدها':l.length+' جلسات خلصوا وبدهن'} تأكيد السعر النهائي</b> — ما بتنحسب على حدا لحد ما تأكّد
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${l.slice(0,8).map(b=>`<button class="btn sm" onclick="confirmPrice('${b.id}')">${esc(cname(b.clientId))} · ${fd(b.date)}${+b.price>0?` · ~${money(b.price)}`:''}</button>`).join('')}${l.length>8?`<span class="muted" style="align-self:center">و ${l.length-8} كمان</span>`:''}</div></div></div>`}
 const isLive=b=>!['cancelled','rejected'].includes(b.status);
-function clientCharges(cid){return sum(S.bookings.filter(b=>b.clientId===cid),bookingPrice)+sum(S.projects.filter(p=>p.clientId===cid),p=>p.price)}
+/* a song/project is paid when it's finished: its price is owed only once it's delivered (status "done") */
+const projDue=p=>p.status==='done';
+function clientCharges(cid){return sum(S.bookings.filter(b=>b.clientId===cid),bookingPrice)+sum(S.projects.filter(p=>p.clientId===cid&&projDue(p)),p=>p.price)}
 const clientPaid=cid=>sum(S.payments.filter(p=>p.clientId===cid),p=>p.amount);
 const clientBalance=cid=>clientCharges(cid)-clientPaid(cid);
 // ONE source of truth for "is it paid?" — every screen uses this
 function payInfo(type,id){const it=(type==='project'?S.projects:S.bookings).find(x=>x.id===id);if(!it)return null;
   if(type==='booking'&&!(+it.price>0)&&it.projectId){const pj=S.projects.find(p=>p.id===it.projectId);if(pj&&+pj.price>0)return{...payInfo('project',pj.id),via:pj}}
+  if(type==='project'&&!projDue(it)){const paid=itemPaid(type,id);
+    return{type,id,cid:it.clientId,price:0,est:+it.price||0,paid,rem:0,done:false,wait:false,proj:it,methods:[...new Set(S.payments.filter(p=>p.itemType===type&&p.itemId===id).map(p=>METHODS[p.method]||p.method))]}}
   if(type==='booking'&&!isCharged(it)&&!['cancelled','rejected','pending','noshow'].includes(it.status)){const paid=itemPaid(type,id);
     return{type,id,cid:it.clientId,price:0,est:bookingEst(it),paid,rem:0,done:false,wait:needsConfirm(it)||(it.status==='scheduled'&&sessionOver(it)),methods:[...new Set(S.payments.filter(p=>p.itemType===type&&p.itemId===id).map(p=>METHODS[p.method]||p.method))]}}
   const price=type==='project'?(+it.price||0):bookingPrice(it),paid=itemPaid(type,id),pays=S.payments.filter(p=>p.itemType===type&&p.itemId===id);
   return{type,id,cid:it.clientId,price,paid,rem:Math.max(0,price-paid),done:price>0&&paid>=price,methods:[...new Set(pays.map(p=>METHODS[p.method]||p.method))]}}
-function estPill(s){return s.wait?`<button class="pill warn paybtn" title="الجلسة خلصت — شو السعر النهائي؟" onclick="event.stopPropagation();confirmPrice('${s.id}')">⏳ أكّد السعر <b>~${money(s.est)}</b></button>`
+function estPill(s){if(s.proj)return `<span class="pill" title="بيندفع لما تخلص الأغنية وتتسلّم">🎶 ${s.via?'ضمن «'+esc(s.proj.title)+'» — ':''}بيندفع لما تخلص${s.est?' · '+money(s.est):''}</span>`+(s.paid?` <span class="pill ok">عربون ${money(s.paid)}</span>`:'');
+  return s.wait?`<button class="pill warn paybtn" title="الجلسة خلصت — شو السعر النهائي؟" onclick="event.stopPropagation();confirmPrice('${s.id}')">⏳ أكّد السعر <b>~${money(s.est)}</b></button>`
   :`<span class="pill" title="سعر متوقع — ما بينحسب دين لحد ما تخلص الجلسة وتأكّد السعر">متوقع ${s.est?money(s.est):'—'}</span>`+(s.paid?` <span class="pill ok">عربون ${money(s.paid)}</span>`:'')}
 function payPillFor(type,id){const s=payInfo(type,id);if(!s)return '';if(s.est!=null)return estPill(s);return payPill(s.price,s.paid,s.cid,s.type+':'+s.id)+(s.via?` <span class="muted" style="font-size:11px">ضمن المشروع</span>`:'')}
 function markDone(id){const b=S.bookings.find(x=>x.id===id);if(!b)return;b.status='done';
@@ -1334,7 +1343,7 @@ async function fbDelete(i){const h=fb.entries[i];if(!confirm(`حذف "${h.name}"
 function payRowHtml(type,id,extra='',payId=''){return `<div class="full ptg-wrap" data-k="${type}:${id}" data-pay="${payId}"><b>الدفع</b><div class="ptg-in">${payToggleHtml(type,id)}</div>${extra?`<span class="muted" style="font-size:12.5px">${extra}</span>`:''}</div>`}
 function payToggleHtml(type,id){const s=payInfo(type,id);if(!s)return '';
   if(s.est!=null)return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;width:100%">${estPill(s)}${s.wait?`<button type="button" class="btn sm primary" onclick="closeModal();confirmPrice('${s.id}')">${ic('check',14)}أكّد السعر النهائي</button>`:''}</div>
-    <div class="muted" style="font-size:12.5px;width:100%">${s.wait?'الجلسة خلصت — أكّد السعر النهائي، وبعدها إذا ما دفع بينحسب عليه.':'السعر هون متوقع بس. ما بينحسب على العميل لحد ما تخلص الجلسة وتأكّد السعر النهائي.'}</div>
+    <div class="muted" style="font-size:12.5px;width:100%">${s.proj?'الأغنية لسا مش خالصة — المصاري بتنحسب عليه بس لما تعلّم المشروع «تم التسليم». بتقدر تسجّل عربون هون.':s.wait?'الجلسة خلصت — أكّد السعر النهائي، وبعدها إذا ما دفع بينحسب عليه.':'السعر هون متوقع بس. ما بينحسب على العميل لحد ما تخلص الجلسة وتأكّد السعر النهائي.'}</div>
     <div class="ptg-add"><span style="font-size:13px">عربون/دفعة مسبقة:</span><input class="ptg-amt" type="number" min="1" step="any" aria-label="المبلغ"><span class="muted">₪</span><select class="ptg-m" aria-label="طريقة الدفع">${Object.entries(METHODS).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select><button type="button" class="btn sm primary" onclick="addPartPay('${s.type}','${s.id}',this)">${ic('plus',14)}سجّل</button></div>
     ${(()=>{const pays=S.payments.filter(p=>p.itemType===s.type&&p.itemId===s.id);return pays.length?`<div class="ptg-hist">${pays.map(p=>`<div><span class="num">${fd(p.date)}</span><span class="pill plain">${METHODS[p.method]||p.method}</span><b class="num green">${money(p.amount)}</b><button type="button" class="btn sm icon ghost" title="احذف هالدفعة" onclick="delPay('${p.id}')">${ic('x',14)}</button></div>`).join('')}</div>`:''})()}`;
   if(!s.price)return `<span class="pill">بدون سعر — حطي سعر لتقدري تسجّلي دفع</span>`;
@@ -1449,7 +1458,7 @@ function printReceipt(pid){const p=S.payments.find(x=>x.id===pid);if(!p)return;c
   <div class="note">وصل استلام داخلي${p.date>=st.businessStart?'':' — ليس קבלה رسمية'}</div>
   <script>setTimeout(()=>print(),400)<\/script></body></html>`);w.document.close()}
 function printStatement(cid){const c=getClient(cid);const lines=[];
-  S.projects.filter(p=>p.clientId===cid).forEach(p=>lines.push([p.startDate||'',`مشروع: ${p.title}`,+p.price||0,0]));
+  S.projects.filter(p=>p.clientId===cid&&projDue(p)).forEach(p=>lines.push([p.startDate||'',`مشروع: ${p.title}`,+p.price||0,0]));
   S.bookings.filter(b=>b.clientId===cid&&bookingPrice(b)).forEach(b=>lines.push([b.date,`جلسة ${TYPES[b.type]?.[0]||''} ${b.start||''}-${b.end||''}`,bookingPrice(b),0]));
   S.payments.filter(p=>p.clientId===cid).forEach(p=>lines.push([p.date,`دفعة (${METHODS[p.method]||''})${p.receiptNo?' קבלה '+p.receiptNo:''}`,0,+p.amount]));
   lines.sort((a,b)=>a[0].localeCompare(b[0]));let bal=0;
